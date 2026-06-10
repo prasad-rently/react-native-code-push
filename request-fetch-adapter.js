@@ -1,4 +1,5 @@
 const packageJson = require("./package.json");
+const { appendClientCapabilities } = require("./client-capabilities");
 
 module.exports = {
   async request(verb, url, requestBody, callback) {
@@ -6,6 +7,11 @@ module.exports = {
       callback = requestBody;
       requestBody = null;
     }
+
+    // SHARED-S4: advertise this build's optional-feature capabilities on
+    // update_check requests. No-op (URL unchanged) when no capabilities are
+    // enabled, so classic behavior is preserved by default.
+    url = appendClientCapabilities(url);
 
     const headers = {
       "Accept": "application/json",
