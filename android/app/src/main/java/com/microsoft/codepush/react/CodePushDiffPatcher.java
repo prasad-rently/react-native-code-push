@@ -1,50 +1,45 @@
 package com.microsoft.codepush.react;
 
-import java.io.ByteArrayOutputStream;
-
 /**
  * FEAT-2 (T3.2) — Android bundle-diff patcher.
  *
  * Applies a binary `bsdiff` patch (generated server-side; see OTA server
  * createCliDiffEngine) to the device's current bundle bytes to reconstruct the
- * new bundle, without downloading the full bundle.
+ * new bundle, avoiding a full download.
  *
- * ⚠️ UNVERIFIED IN THE AUTHORING ENVIRONMENT — requires an Android NDK/Gradle
- *    build + on-device test. This file is additive and is NOT yet wired into the
- *    working download path (see FEAT-2-NATIVE-INTEGRATION.md). The classic full
- *    download path is unchanged.
+ * STATUS: compile-clean placeholder. {@link #IS_INTEGRATED} is false and
+ * {@link #applyPatch} throws, so any caller falls back to a full download — the
+ * classic flow is fully safe. This file intentionally has NO external dependency
+ * so it never breaks the build.
  *
- * Implementation uses the pure-Java bsdiff/bspatch library `io.sigpipe:jbsdiff`
- * (BSD-licensed; transitively pulls org.apache.commons:commons-compress), which
- * applies the bsdiff4 patch format produced by the server's `bsdiff`. Add to
- * android/build.gradle:
- *
- *     implementation("io.sigpipe:jbsdiff:1.0")
- *
- * Verification of the reconstructed bundle's hash against the target packageHash
- * is performed by the CALLER using the existing CodePushUpdateUtils hashing, so a
- * corrupt result is never installed (it falls back to a full download).
+ * To integrate (see FEAT-2-NATIVE-INTEGRATION.md):
+ *   1. Add to android/build.gradle: implementation("io.sigpipe:jbsdiff:1.0")
+ *      (BSD-licensed bsdiff/bspatch; pulls org.apache.commons:commons-compress).
+ *   2. Replace the body of applyPatch with:
+ *        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+ *        io.sigpipe.jbsdiff.Patch.patch(source, patch, out);
+ *        return out.toByteArray();
+ *   3. Set IS_INTEGRATED = true and wire the call site in CodePushUpdateManager
+ *      (verify reconstructed hash via CodePushUpdateUtils before install).
  */
 public final class CodePushDiffPatcher {
 
     private CodePushDiffPatcher() {}
 
+    /** Whether the native patch applier is integrated/available on this build. */
+    public static final boolean IS_INTEGRATED = false;
+
     /**
-     * Applies a bsdiff patch to source bytes, returning the reconstructed target bytes.
+     * Applies a bsdiff patch to source bytes, returning the reconstructed target.
      *
      * @param source the current bundle bytes (must match the patch's source).
      * @param patch  the bsdiff4 patch bytes downloaded from `diffUrl`.
      * @return the reconstructed target bundle bytes.
-     * @throws Exception if the patch is invalid or cannot be applied (caller falls
-     *                   back to a full download).
+     * @throws Exception always, until integrated — callers fall back to full download.
      */
     public static byte[] applyPatch(byte[] source, byte[] patch) throws Exception {
-        if (source == null || patch == null) {
-            throw new IllegalArgumentException("source and patch must be non-null");
-        }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(source.length, 1024));
-        // io.sigpipe.jbsdiff.Patch.patch(byte[] oldData, byte[] patchData, OutputStream out)
-        io.sigpipe.jbsdiff.Patch.patch(source, patch, out);
-        return out.toByteArray();
+        throw new UnsupportedOperationException(
+            "CodePushDiffPatcher is not integrated yet (see FEAT-2-NATIVE-INTEGRATION.md); "
+            + "callers must fall back to a full download.");
     }
 }

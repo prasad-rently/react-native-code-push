@@ -8,11 +8,11 @@ Status of the client (SDK) side of FEAT-2 (differential bundle updates).
 - **T3.1 gate** — `diff-support.js` `shouldAttemptDiff()`: opt-in client gate (`experimental.bundleDiff`). *6 assertions green.*
 - **Fields already flow to native:** `package-mixins.js` copies all package fields into `NativeCodePush.downloadUpdate(...)`, so `diffUrl`/`sourceHash` reach native automatically once advertised.
 
-## ⚠️ Written but UNVERIFIED — needs device build/CI (T3.2 / T3.3)
-- `android/.../CodePushDiffPatcher.java` — applies a bsdiff patch via `io.sigpipe:jbsdiff`.
-- `ios/CodePush/CodePushDiffPatcher.{h,m}` — wraps a vendored public-domain `bspatch` C core.
+## ⚠️ Compile-clean placeholders — need integration + device CI (T3.2 / T3.3)
+- `android/.../CodePushDiffPatcher.java` — `applyPatch` throws until integrated; `IS_INTEGRATED = false`.
+- `ios/CodePush/CodePushDiffPatcher.{h,m}` — `applyPatch` returns nil until integrated.
 
-These are **additive** and are **NOT wired into the working download path** — the classic full-download flow is untouched and safe. They cannot be compiled/tested in the authoring environment (no Android NDK / Xcode / devices).
+These are **additive, compile cleanly with NO external dependency** (so they never break the native build), and are **NOT wired into the working download path** — the classic full-download flow is untouched and safe. Integrating them (adding the bsdiff/bspatch impl + wiring + on-device verification) is the remaining work; this cannot be done in the authoring environment (no Android NDK / Xcode / devices).
 
 ## Integration steps (do on a device-capable machine)
 
