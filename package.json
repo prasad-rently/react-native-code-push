@@ -13,6 +13,7 @@
   "author": "Microsoft Corporation",
   "license": "MIT",
   "scripts": {
+    "postinstall": "patch-package",
     "clean": "shx rm -rf bin",
     "setup": "npm install --quiet --no-progress",
     "prebuild:tests": "npm run clean && npm run tslint",
@@ -56,6 +57,7 @@
     "express": "latest",
     "mkdirp": "latest",
     "mocha": "^9.2.0",
+    "patch-package": "^8.0.0",
     "q": "^1.5.1",
     "run-sequence": "latest",
     "shx": "^0.3.4",
