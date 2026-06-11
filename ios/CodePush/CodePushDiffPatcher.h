@@ -1,11 +1,11 @@
-// FEAT-2 (T3.3) — iOS bundle-diff patcher (interface).
+// FEAT-2 — iOS bundle-diff patcher (interface).
 //
-// Applies a binary `bsdiff` patch (generated server-side) to the device's
-// current bundle to reconstruct the new bundle, avoiding a full download.
+// Applies a bsdiff (BSDIFF40) patch to the current JS bundle to reconstruct the
+// new bundle (avoiding a full download), and computes file hashes for verification.
+// Format-compatible with the OTA server's `bsdiff` output (validated).
 //
-// ⚠️ UNVERIFIED IN THE AUTHORING ENVIRONMENT — requires an Xcode build + on-device
-//    test. Additive; NOT yet wired into the working download path
-//    (see FEAT-2-NATIVE-INTEGRATION.md). The classic full download is unchanged.
+// All methods fail safe — callers MUST treat failure as "fall back to full
+// download" and never install an unverified bundle.
 
 #import <Foundation/Foundation.h>
 
@@ -13,13 +13,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface CodePushDiffPatcher : NSObject
 
-/// Applies a bsdiff4 patch to @c source, returning the reconstructed target bytes,
-/// or nil (with @c error set) on failure — in which case the caller falls back to a
-/// full download. The caller verifies the result hash against the target packageHash
-/// using the existing CodePushUpdateUtils before installing.
-+ (nullable NSData *)applyPatch:(NSData *)patch
-                       toSource:(NSData *)source
-                          error:(NSError *_Nullable *_Nullable)error;
+/// Applies the bsdiff patch at @c patchPath to the file at @c sourcePath, writing
+/// the reconstructed file to @c outputPath. Returns YES on success; NO (with
+/// @c error set) on any failure.
++ (BOOL)applyPatchAtPath:(NSString *)patchPath
+          toSourceAtPath:(NSString *)sourcePath
+              outputPath:(NSString *)outputPath
+                   error:(NSError *_Nullable *_Nullable)error;
+
+/// Lowercase hex SHA-256 of the file at @c path, or nil if it cannot be read.
++ (nullable NSString *)sha256OfFileAtPath:(NSString *)path;
 
 @end
 
