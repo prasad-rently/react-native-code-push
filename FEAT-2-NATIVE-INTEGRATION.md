@@ -8,11 +8,13 @@ Status of the client (SDK) side of FEAT-2 (differential bundle updates).
 - **T3.1 gate** — `diff-support.js` `shouldAttemptDiff()`: opt-in client gate (`experimental.bundleDiff`). *6 assertions green.*
 - **Fields already flow to native:** `package-mixins.js` copies all package fields into `NativeCodePush.downloadUpdate(...)`, so `diffUrl`/`sourceHash` reach native automatically once advertised.
 
-## ⚠️ Compile-clean placeholders — need integration + device CI (T3.2 / T3.3)
-- `android/.../CodePushDiffPatcher.java` — `applyPatch` throws until integrated; `IS_INTEGRATED = false`.
-- `ios/CodePush/CodePushDiffPatcher.{h,m}` — `applyPatch` returns nil until integrated.
+## ✅ Native hook IMPLEMENTED (both platforms) — device-validation pending
+- **Android** (`CodePushUpdateManager.downloadPackage` + `CodePushDiffPatcher.java`, `jbsdiff`): when `update_check` offers `diffUrl/sourceHash/bundleHash`, it verifies the current bundle == `sourceHash`, downloads the patch, applies it (jbsdiff), copies the current package (assets) + replaces the bundle, verifies == `bundleHash`, writes metadata. **Any failure ⇒ falls through to the normal full download.**
+- **iOS** (`CodePushPackage.downloadPackage` + `CodePushDiffPatcher.{h,m}` + vendored `bsdiff/ota_bspatch.c`, `libbz2`): the exact mirror, using bspatch.
 
-These are **additive, compile cleanly with NO external dependency** (so they never break the native build), and are **NOT wired into the working download path** — the classic full-download flow is untouched and safe. Integrating them (adding the bsdiff/bspatch impl + wiring + on-device verification) is the remaining work; this cannot be done in the authoring environment (no Android NDK / Xcode / devices).
+Both reuse the apply core already proven (iOS simulator + jbsdiff format-verified; the vendored `ota_bspatch.c` recompiles to the exact target). The classic full-download path is the default and is preserved by construction.
+
+> **Still required: on-device validation.** This cannot be done in the authoring environment (no Android/iOS app build of the SDK). A mobile dev must build the SDK into an app + point it at the OTA server, then run the device verification checklist below.
 
 ## Integration steps (do on a device-capable machine)
 
