@@ -143,6 +143,107 @@ public class CodePushUpdateManager {
         }
     }
 
+    /**
+     * FEAT-2: try to produce the new bundle by applying a bsdiff patch to the
+     * current bundle, instead of downloading the full bundle.
+     *
+     * Returns true only if a patch was applied AND the reconstructed bundle's hash
+     * matches the server's target (bundleHash). On any doubt/failure returns false
+     * so the caller falls back to the normal full download. Never throws; never
+     * installs an unverified bundle.
+     */
+    private boolean tryApplyBundleDiff(JSONObject updatePackage, String newUpdateHash,
+                                       String newUpdateFolderPath, String newUpdateMetadataPath,
+                                       String expectedBundleFileName) {
+        String diffUrl = updatePackage.optString("diffUrl", null);
+        String sourceHash = updatePackage.optString("sourceHash", null);
+        String bundleHash = updatePackage.optString("bundleHash", null);
+        if (diffUrl == null || sourceHash == null || bundleHash == null) {
+            return false;
+        }
+
+        File patchFile = null;
+        try {
+            // 1) Locate the current on-device bundle (the patch source).
+            String currentBundlePath = getCurrentPackageBundlePath(expectedBundleFileName);
+            String currentPackageFolderPath = getCurrentPackageFolderPath();
+            if (currentBundlePath == null || currentPackageFolderPath == null) {
+                return false;
+            }
+            File currentBundle = new File(currentBundlePath);
+            if (!currentBundle.exists()) {
+                return false;
+            }
+
+            // 2) The current bundle must be exactly the patch's source.
+            if (!sourceHash.equalsIgnoreCase(CodePushDiffPatcher.sha256(currentBundle))) {
+                return false;
+            }
+
+            // 3) Download the (tiny) patch.
+            patchFile = new File(getCodePushPath(), "ota.patch");
+            patchFile.getParentFile().mkdirs();
+            downloadToFile(diffUrl, patchFile);
+
+            // 4) Stage: copy the current package (assets etc.) into the new folder, then
+            //    replace the bundle with the patched one (in the same relative location).
+            FileUtils.copyDirectoryContents(currentPackageFolderPath, newUpdateFolderPath);
+            String relativeBundlePath = currentBundle.getAbsolutePath().substring(
+                    new File(currentPackageFolderPath).getAbsolutePath().length() + 1);
+            File newBundle = new File(newUpdateFolderPath, relativeBundlePath);
+            newBundle.getParentFile().mkdirs();
+            CodePushDiffPatcher.applyPatch(currentBundle, patchFile, newBundle);
+
+            // 5) Verify the reconstructed bundle == the server's target hash.
+            if (!bundleHash.equalsIgnoreCase(CodePushDiffPatcher.sha256(newBundle))) {
+                FileUtils.deleteDirectoryAtPath(newUpdateFolderPath);
+                return false;
+            }
+
+            // 6) Record metadata, mirroring the normal staging path.
+            CodePushUtils.setJSONValueForKey(updatePackage, CodePushConstants.RELATIVE_BUNDLE_PATH_KEY, relativeBundlePath);
+            CodePushUtils.writeJsonToFile(updatePackage, newUpdateMetadataPath);
+            CodePushUtils.log("FEAT-2: applied bsdiff patch (verified) — staged from diff.");
+            return true;
+        } catch (Throwable t) {
+            CodePushUtils.log("FEAT-2: bundle-diff apply failed, falling back to full download: " + t.getMessage());
+            FileUtils.deleteDirectoryAtPath(newUpdateFolderPath);
+            return false;
+        } finally {
+            if (patchFile != null && patchFile.exists()) {
+                patchFile.delete();
+            }
+        }
+    }
+
+    /** Downloads {@code url} to {@code destFile} over HTTP(S). */
+    private void downloadToFile(String url, File destFile) throws IOException {
+        HttpURLConnection connection = null;
+        BufferedInputStream bin = null;
+        FileOutputStream fos = null;
+        BufferedOutputStream bout = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setRequestProperty("Accept-Encoding", "identity");
+            bin = new BufferedInputStream(connection.getInputStream());
+            fos = new FileOutputStream(destFile);
+            bout = new BufferedOutputStream(fos, CodePushConstants.DOWNLOAD_BUFFER_SIZE);
+            byte[] data = new byte[CodePushConstants.DOWNLOAD_BUFFER_SIZE];
+            int n;
+            while ((n = bin.read(data, 0, CodePushConstants.DOWNLOAD_BUFFER_SIZE)) >= 0) {
+                bout.write(data, 0, n);
+            }
+        } finally {
+            try {
+                if (bout != null) bout.close();
+                if (fos != null) fos.close();
+                if (bin != null) bin.close();
+                if (connection != null) connection.disconnect();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
     public void downloadPackage(JSONObject updatePackage, String expectedBundleFileName,
                                 DownloadProgressCallback progressCallback,
                                 String stringPublicKey) throws IOException {
@@ -153,6 +254,14 @@ public class CodePushUpdateManager {
             // This removes any stale data in newPackageFolderPath that could have been left
             // uncleared due to a crash or error during the download or install process.
             FileUtils.deleteDirectoryAtPath(newUpdateFolderPath);
+        }
+
+        // FEAT-2: if the server offered a bsdiff patch (diffUrl/sourceHash/bundleHash)
+        // and we can apply + verify it, stage the patched bundle and return. On ANY
+        // failure this returns false and we fall through to the normal full download.
+        if (tryApplyBundleDiff(updatePackage, newUpdateHash, newUpdateFolderPath,
+                newUpdateMetadataPath, expectedBundleFileName)) {
+            return;
         }
 
         String downloadUrlString = updatePackage.optString(CodePushConstants.DOWNLOAD_URL_KEY, null);

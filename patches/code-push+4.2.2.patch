@@ -1,0 +1,18 @@
+diff --git a/node_modules/code-push/script/acquisition-sdk.js b/node_modules/code-push/script/acquisition-sdk.js
+index 0000000..1111111 100644
+--- a/node_modules/code-push/script/acquisition-sdk.js
++++ b/node_modules/code-push/script/acquisition-sdk.js
+@@ -80,7 +80,12 @@
+                 isMandatory: updateInfo.is_mandatory,
+                 packageHash: updateInfo.package_hash,
+                 packageSize: updateInfo.package_size,
+-                downloadUrl: updateInfo.download_url
++                downloadUrl: updateInfo.download_url,
++                // OTA fork (FEAT-1/FEAT-2): forward optional fields the upstream SDK otherwise drops.
++                isDiff: updateInfo.is_diff,
++                diffUrl: updateInfo.diff_url,
++                sourceHash: updateInfo.source_hash,
++                assetManifestUrl: updateInfo.asset_manifest_url
+             };
+             callback(/*error=*/ null, remotePackage);
+         });

@@ -1,4 +1,5 @@
 #import "CodePush.h"
+#import "CodePushDiffPatcher.h"
 #if __has_include(<SSZipArchive/SSZipArchive.h>)
 #import <SSZipArchive/SSZipArchive.h>
 #else
@@ -43,6 +44,102 @@ static NSString *const UnzippedFolderName = @"unzipped";
     }
 }
 
+// FEAT-2: try to produce the new bundle by applying a bsdiff patch to the current
+// bundle, instead of downloading the full bundle. Returns YES only if a patch was
+// applied AND the reconstructed bundle's hash matches the server's target. On any
+// doubt/failure returns NO so the caller falls back to the full download. Never
+// installs an unverified bundle.
++ (BOOL)tryApplyBundleDiff:(NSDictionary *)updatePackage
+    expectedBundleFileName:(NSString *)expectedBundleFileName
+       newUpdateFolderPath:(NSString *)newUpdateFolderPath
+     newUpdateMetadataPath:(NSString *)newUpdateMetadataPath
+{
+    NSString *diffUrl = updatePackage[@"diffUrl"];
+    NSString *sourceHash = updatePackage[@"sourceHash"];
+    NSString *bundleHash = updatePackage[@"bundleHash"];
+    if (diffUrl.length == 0 || sourceHash.length == 0 || bundleHash.length == 0) {
+        return NO;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *patchPath = [[self getCodePushPath] stringByAppendingPathComponent:@"ota.patch"];
+
+    @try {
+        NSError *err = nil;
+
+        // 1) Locate the current on-device bundle (the patch source).
+        NSString *currentBundlePath = [self getCurrentPackageBundlePath:&err];
+        NSString *currentPackageFolderPath = [self getCurrentPackageFolderPath:&err];
+        if (currentBundlePath == nil || currentPackageFolderPath == nil ||
+            ![fm fileExistsAtPath:currentBundlePath]) {
+            return NO;
+        }
+
+        // 2) The current bundle must be exactly the patch's source.
+        NSString *curHash = [CodePushDiffPatcher sha256OfFileAtPath:currentBundlePath];
+        if (curHash == nil || ![sourceHash.lowercaseString isEqualToString:curHash.lowercaseString]) {
+            return NO;
+        }
+
+        // 3) Download the (tiny) patch.
+        NSData *patchData = [NSData dataWithContentsOfURL:[NSURL URLWithString:diffUrl]];
+        if (patchData == nil) {
+            return NO;
+        }
+        [fm createDirectoryAtPath:[self getCodePushPath] withIntermediateDirectories:YES attributes:nil error:nil];
+        if (![patchData writeToFile:patchPath atomically:YES]) {
+            return NO;
+        }
+
+        // 4) Stage: copy the current package (assets etc.) into the new folder, then
+        //    replace the bundle with the patched one in the same relative location.
+        if ([fm fileExistsAtPath:newUpdateFolderPath]) {
+            [fm removeItemAtPath:newUpdateFolderPath error:nil];
+        }
+        if (![fm copyItemAtPath:currentPackageFolderPath toPath:newUpdateFolderPath error:&err]) {
+            return NO;
+        }
+        NSString *relativeBundlePath = [currentBundlePath substringFromIndex:currentPackageFolderPath.length + 1];
+        NSString *newBundlePath = [newUpdateFolderPath stringByAppendingPathComponent:relativeBundlePath];
+        [fm createDirectoryAtPath:[newBundlePath stringByDeletingLastPathComponent]
+      withIntermediateDirectories:YES attributes:nil error:nil];
+        [fm removeItemAtPath:newBundlePath error:nil];
+        if (![CodePushDiffPatcher applyPatchAtPath:patchPath
+                                    toSourceAtPath:currentBundlePath
+                                        outputPath:newBundlePath
+                                             error:&err]) {
+            [fm removeItemAtPath:newUpdateFolderPath error:nil];
+            return NO;
+        }
+
+        // 5) Verify the reconstructed bundle == the server's target hash.
+        NSString *newHash = [CodePushDiffPatcher sha256OfFileAtPath:newBundlePath];
+        if (newHash == nil || ![bundleHash.lowercaseString isEqualToString:newHash.lowercaseString]) {
+            [fm removeItemAtPath:newUpdateFolderPath error:nil];
+            return NO;
+        }
+
+        // 6) Record metadata, mirroring the normal staging path.
+        NSMutableDictionary *mutableUpdatePackage = [updatePackage mutableCopy];
+        [mutableUpdatePackage setValue:relativeBundlePath forKey:RelativeBundlePathKey];
+        NSData *serialized = [NSJSONSerialization dataWithJSONObject:mutableUpdatePackage options:0 error:&err];
+        if (serialized == nil) {
+            [fm removeItemAtPath:newUpdateFolderPath error:nil];
+            return NO;
+        }
+        NSString *json = [[NSString alloc] initWithData:serialized encoding:NSUTF8StringEncoding];
+        [json writeToFile:newUpdateMetadataPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        return YES;
+    } @catch (NSException *exception) {
+        [fm removeItemAtPath:newUpdateFolderPath error:nil];
+        return NO;
+    } @finally {
+        if ([fm fileExistsAtPath:patchPath]) {
+            [fm removeItemAtPath:patchPath error:nil];
+        }
+    }
+}
+
 + (void)downloadPackage:(NSDictionary *)updatePackage
  expectedBundleFileName:(NSString *)expectedBundleFileName
               publicKey:(NSString *)publicKey
@@ -76,7 +173,17 @@ static NSString *const UnzippedFolderName = @"unzipped";
     if (error) {
         return failCallback(error);
     }
-    
+
+    // FEAT-2: if the server offered a bsdiff patch (diffUrl/sourceHash/bundleHash)
+    // and we can apply + verify it, stage the patched bundle and finish — otherwise
+    // fall through to the normal full download.
+    if ([self tryApplyBundleDiff:updatePackage
+          expectedBundleFileName:expectedBundleFileName
+             newUpdateFolderPath:newUpdateFolderPath
+           newUpdateMetadataPath:newUpdateMetadataPath]) {
+        return doneCallback();
+    }
+
     NSString *downloadFilePath = [self getDownloadFilePath];
     NSString *bundleFilePath = [newUpdateFolderPath stringByAppendingPathComponent:UpdateBundleFileName];
     

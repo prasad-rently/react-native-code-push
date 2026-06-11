@@ -13,8 +13,10 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '15.5'
   s.tvos.deployment_target = '15.5'
   s.preserve_paths = '*.js'
-  s.library        = 'z'
-  s.source_files = 'ios/CodePush/*.{h,m}'
+  # 'z' for SSZipArchive; 'bz2' for the FEAT-2 vendored bspatch (bsdiff/ota_bspatch.c).
+  s.libraries      = ['z', 'bz2']
+  # Recurse into subdirs and include .c so the vendored bspatch core compiles.
+  s.source_files = 'ios/CodePush/**/*.{h,m,c}'
   s.public_header_files = ['ios/CodePush/CodePush.h']
 
   # Note: Even though there are copy/pasted versions of some of these dependencies in the repo, 
