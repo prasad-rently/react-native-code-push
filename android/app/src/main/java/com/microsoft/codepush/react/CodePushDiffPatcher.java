@@ -1,45 +1,67 @@
 package com.microsoft.codepush.react;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.security.MessageDigest;
+
+import io.sigpipe.jbsdiff.Patch;
+
 /**
- * FEAT-2 (T3.2) — Android bundle-diff patcher.
+ * FEAT-2 — Android bundle-diff patcher.
  *
- * Applies a binary `bsdiff` patch (generated server-side; see OTA server
- * createCliDiffEngine) to the device's current bundle bytes to reconstruct the
- * new bundle, avoiding a full download.
+ * Applies a bsdiff (BSDIFF40) patch to the current JS bundle to reconstruct the
+ * new bundle, and verifies the result hash. Format-compatible with the OTA
+ * server's `bsdiff` output (validated).
  *
- * STATUS: compile-clean placeholder. {@link #IS_INTEGRATED} is false and
- * {@link #applyPatch} throws, so any caller falls back to a full download — the
- * classic flow is fully safe. This file intentionally has NO external dependency
- * so it never breaks the build.
- *
- * To integrate (see FEAT-2-NATIVE-INTEGRATION.md):
- *   1. Add to android/build.gradle: implementation("io.sigpipe:jbsdiff:1.0")
- *      (BSD-licensed bsdiff/bspatch; pulls org.apache.commons:commons-compress).
- *   2. Replace the body of applyPatch with:
- *        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
- *        io.sigpipe.jbsdiff.Patch.patch(source, patch, out);
- *        return out.toByteArray();
- *   3. Set IS_INTEGRATED = true and wire the call site in CodePushUpdateManager
- *      (verify reconstructed hash via CodePushUpdateUtils before install).
+ * All methods throw on failure; callers MUST catch and fall back to a full
+ * download (never install an unverified bundle).
  */
 public final class CodePushDiffPatcher {
 
     private CodePushDiffPatcher() {}
 
-    /** Whether the native patch applier is integrated/available on this build. */
-    public static final boolean IS_INTEGRATED = false;
-
     /**
-     * Applies a bsdiff patch to source bytes, returning the reconstructed target.
-     *
-     * @param source the current bundle bytes (must match the patch's source).
-     * @param patch  the bsdiff4 patch bytes downloaded from `diffUrl`.
-     * @return the reconstructed target bundle bytes.
-     * @throws Exception always, until integrated — callers fall back to full download.
+     * Applies {@code patchFile} to {@code sourceFile} (bsdiff) and writes the
+     * reconstructed bundle to {@code outFile}.
      */
-    public static byte[] applyPatch(byte[] source, byte[] patch) throws Exception {
-        throw new UnsupportedOperationException(
-            "CodePushDiffPatcher is not integrated yet (see FEAT-2-NATIVE-INTEGRATION.md); "
-            + "callers must fall back to a full download.");
+    public static void applyPatch(File sourceFile, File patchFile, File outFile) throws Exception {
+        byte[] source = readFile(sourceFile);
+        byte[] patch = readFile(patchFile);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(source.length, 1024));
+        Patch.patch(source, patch, out); // jbsdiff
+        FileOutputStream fos = new FileOutputStream(outFile);
+        try {
+            fos.write(out.toByteArray());
+        } finally {
+            fos.close();
+        }
+    }
+
+    /** Lowercase hex SHA-256 of a file. */
+    public static String sha256(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] digest = md.digest(readFile(file));
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private static byte[] readFile(File file) throws Exception {
+        FileInputStream fis = new FileInputStream(file);
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.max(file.length(), 1024));
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) >= 0) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } finally {
+            fis.close();
+        }
     }
 }

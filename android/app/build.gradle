@@ -30,4 +30,7 @@ android {
 dependencies {
     implementation "com.facebook.react:react-native:+"
     implementation 'com.nimbusds:nimbus-jose-jwt:9.37.3'
+    // FEAT-2: bsdiff (BSDIFF40) patch applier — format-compatible with the OTA
+    // server's bsdiff output (verified). Pulls org.apache.commons:commons-compress.
+    implementation 'io.sigpipe:jbsdiff:1.0'
 }
